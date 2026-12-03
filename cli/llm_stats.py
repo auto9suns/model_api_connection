@@ -15,7 +15,7 @@ def _usage_dir() -> Path:
     raw = os.environ.get("LLM_USAGE_DIR")
     if raw:
         return Path(raw)
-    return Path.home() / "Library/Mobile Documents/iCloud~md~obsidian/Documents/llm-usage"
+    return Path.home() / ".local/state/llm-usage"
 
 
 def _iter_records() -> Iterator[dict]:

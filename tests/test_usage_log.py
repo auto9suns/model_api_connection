@@ -6,6 +6,7 @@ import os
 import socket
 import stat
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -305,3 +306,65 @@ def test_callback_swallows_exception(monkeypatch, tmp_path, capsys):
 
     captured = capsys.readouterr()
     assert "usage_log" in captured.err.lower()
+
+
+def test_bounded_write_times_out(monkeypatch, capsys):
+    monkeypatch.setenv("LLM_USAGE_WRITE_TIMEOUT_S", "0.2")
+    monkeypatch.setattr(usage_log, "_write_record", lambda r: time.sleep(5))
+    t0 = time.monotonic()
+    usage_log._write_record_bounded({"a": 1})
+    assert time.monotonic() - t0 < 1.0
+    assert "write timed out after 0.2s, record dropped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("raw", [None, ""])
+def test_bounded_write_default_timeout(monkeypatch, capsys, raw):
+    if raw is None:
+        monkeypatch.delenv("LLM_USAGE_WRITE_TIMEOUT_S", raising=False)
+    else:
+        monkeypatch.setenv("LLM_USAGE_WRITE_TIMEOUT_S", raw)
+    monkeypatch.setattr(usage_log, "_write_record", lambda r: time.sleep(5))
+    t0 = time.monotonic()
+    usage_log._write_record_bounded({"a": 1})
+    assert 1.9 <= time.monotonic() - t0 < 3.0
+    assert "write timed out after 2s, record dropped" in capsys.readouterr().err
+
+
+def test_bounded_write_normal(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_USAGE_DIR", str(tmp_path))
+    usage_log._write_record_bounded({"i": 1})
+    assert (tmp_path / f"{socket.gethostname()}.jsonl").read_text().strip() == '{"i":1}'
+
+
+def test_bounded_write_error_reaches_callback(monkeypatch, capsys):
+    def fail(record):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(usage_log, "_write_record", fail)
+    monkeypatch.setattr(usage_log, "_build_record", lambda *a: {"x": 1})
+    usage_log._log_failure({}, None, None, None)
+    assert "failure callback failed: OSError: disk full" in capsys.readouterr().err
+
+
+def test_bounded_write_invalid_timeout_never_writes(monkeypatch, capsys):
+    monkeypatch.setenv("LLM_USAGE_WRITE_TIMEOUT_S", "abc")
+    called = []
+
+    def slow(record):
+        called.append(record)
+        time.sleep(0.5)
+
+    monkeypatch.setattr(usage_log, "_write_record", slow)
+    monkeypatch.setattr(usage_log, "_build_record", lambda *a: {"x": 1})
+    usage_log._log_success({}, None, None, None)
+    time.sleep(0.1)
+    assert called == []
+    assert "success callback failed: ValueError" in capsys.readouterr().err
+
+
+def test_log_success_uses_bounded(monkeypatch):
+    called = []
+    monkeypatch.setattr(usage_log, "_write_record_bounded", lambda r: called.append(r))
+    monkeypatch.setattr(usage_log, "_build_record", lambda *a: {"x": 1})
+    usage_log._log_success({}, None, None, None)
+    assert called == [{"x": 1}]

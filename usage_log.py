@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -32,6 +33,27 @@ def _write_record(record: dict) -> None:
         f.write(line)
     if not existed:
         target.chmod(0o600)
+
+
+def _write_record_bounded(record: dict) -> None:
+    """Run _write_record in a daemon thread; give up after LLM_USAGE_WRITE_TIMEOUT_S seconds."""
+    timeout = os.environ.get("LLM_USAGE_WRITE_TIMEOUT_S") or "2"
+    seconds = float(timeout)  # parse first: an invalid value must fail before the writer starts
+    errors = []
+
+    def write():
+        try:
+            _write_record(record)
+        except Exception as e:
+            errors.append(e)
+
+    thread = threading.Thread(target=write, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        _stderr_warn(f"write timed out after {timeout}s, record dropped")
+    elif errors:
+        raise errors[0]
 
 
 def _get_caller() -> dict:
@@ -109,14 +131,14 @@ def _stderr_warn(msg: str) -> None:
 
 def _log_success(kwargs, response, start_time, end_time):
     try:
-        _write_record(_build_record("success", kwargs, response, start_time, end_time))
+        _write_record_bounded(_build_record("success", kwargs, response, start_time, end_time))
     except Exception as e:
         _stderr_warn(f"success callback failed: {type(e).__name__}: {e}")
 
 
 def _log_failure(kwargs, response, start_time, end_time):
     try:
-        _write_record(_build_record("error", kwargs, response, start_time, end_time))
+        _write_record_bounded(_build_record("error", kwargs, response, start_time, end_time))
     except Exception as e:
         _stderr_warn(f"failure callback failed: {type(e).__name__}: {e}")
 
