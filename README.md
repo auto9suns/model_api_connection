@@ -326,21 +326,22 @@ usage_log.register()  # 幂等，可重复调用
 
 调用后，所有经过 litellm 的请求（成功或失败）都会追加写入：
 
+```text
+$LLM_USAGE_DIR/<hostname>.jsonl
 ```
-~/Library/Mobile Documents/iCloud~md~obsidian/Documents/llm-usage/<hostname>.jsonl
-```
 
-可通过 `LLM_USAGE_DIR` 环境变量覆盖默认目录。
+用量日志存本机，`LLM_USAGE_DIR` 设为 `~/.local/state/llm-usage`。写日志要求该变量已设置，未设置时本次记录写不进，只打印警告。
 
-### iCloud 同步与多端聚合
+### 本机存储与多端聚合
 
-日志目录默认位于 iCloud 同步路径，文件自动跨设备同步。每台机器写入自己的 `<hostname>.jsonl`，在任意一台机器上执行 `llm-stats` 即可看到所有已同步设备的记录。
+每台机器只写本机目录里自己的 `<hostname>.jsonl`。mini 定时经 ssh 从另两台电脑拉取用量日志（拉取任务由 chezmoi 管理，不在本仓），跨机汇总在 mini 上执行 `llm-stats` 查看。
 
 ### 环境变量
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `LLM_USAGE_DIR` | `~/Library/Mobile Documents/iCloud~md~obsidian/Documents/llm-usage` | JSONL 输出目录 |
+| `LLM_USAGE_DIR` | 写日志时无默认值；`llm-stats` 未设时读 `~/.local/state/llm-usage` | JSONL 日志目录 |
+| `LLM_USAGE_WRITE_TIMEOUT_S` | `2` | 单条记录写盘最多等待的秒数，可为小数；填了非数字时记录写不进，只打印警告 |
 | `LLM_CALLER` | `sys.argv[0]` | 调用方标识（覆盖自动检测） |
 | `LLM_LOG_PAYLOAD` | 未设置 | 设为 `1` 时记录完整 prompt 和 completion |
 
@@ -374,6 +375,8 @@ llm-stats --tail 1 --raw | jq '.prompt, .completion'
 ### 异常隔离
 
 写日志失败时只向 stderr 打印警告，不影响主调用链。
+
+写盘在守护线程里进行，调用方最多等 `LLM_USAGE_WRITE_TIMEOUT_S` 秒。超时打印 `[usage_log] WARN: write timed out after <N>s, record dropped` 后直接返回，卡住的写线程不阻止进程退出。
 
 ### llm-stats CLI
 
@@ -438,8 +441,8 @@ result = llm_stats._aggregate(rows, by=["provider", "host"])
 
 ```
 ## LLM 调用
-用 `from model_connector import chat`。所有调用自动记录到本机 iCloud 同步的
-`llm-usage/`，可在任意机器跑 `llm-stats` 查询。
+用 `from model_connector import chat`。所有调用自动记录到本机
+`~/.local/state/llm-usage/`，跨机汇总在 mini 上跑 `llm-stats` 查询。
 cron / 长期脚本请设 `LLM_CALLER=<task-name>` 便于事后追溯。
 ```
 

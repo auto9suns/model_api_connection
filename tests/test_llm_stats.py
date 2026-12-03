@@ -72,6 +72,12 @@ def test_iter_records_dir_missing(monkeypatch, tmp_path):
     assert rows == []
 
 
+def test_default_dir_is_local(monkeypatch):
+    monkeypatch.delenv("LLM_USAGE_DIR", raising=False)
+    from cli import llm_stats
+    assert llm_stats._usage_dir() == Path.home() / ".local/state/llm-usage"
+
+
 def test_parse_since_relative():
     from cli import llm_stats
     now = dt.datetime(2026, 4, 20, 12, 0, 0, tzinfo=dt.timezone.utc)
@@ -243,7 +249,7 @@ def test_main_raw(monkeypatch, tmp_path, capsys):
     import importlib
     from cli import llm_stats
     importlib.reload(llm_stats)
-    rc = llm_stats.main(["--raw"])
+    rc = llm_stats.main(["--since", "2026-04-01", "--raw"])
     out = capsys.readouterr().out
     parsed = json.loads(out.strip().splitlines()[0])
     assert parsed["provider"] == "openai"
@@ -258,7 +264,7 @@ def test_main_tail(monkeypatch, tmp_path, capsys):
     import importlib
     from cli import llm_stats
     importlib.reload(llm_stats)
-    rc = llm_stats.main(["--tail", "2", "--raw"])
+    rc = llm_stats.main(["--since", "2026-04-01", "--tail", "2", "--raw"])
     out = capsys.readouterr().out
     lines = out.strip().splitlines()
     assert len(lines) == 2
@@ -276,7 +282,7 @@ def test_main_filter_provider(monkeypatch, tmp_path, capsys):
     import importlib
     from cli import llm_stats
     importlib.reload(llm_stats)
-    rc = llm_stats.main(["--filter", "provider=siliconflow", "--by", "caller", "--raw"])
+    rc = llm_stats.main(["--since", "2026-04-01", "--filter", "provider=siliconflow", "--by", "caller", "--raw"])
     out = capsys.readouterr().out
     assert "runaway" in out
     assert "other.py" not in out
